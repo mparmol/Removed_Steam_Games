@@ -1,0 +1,57 @@
+name: Compilar app de escritorio
+
+# La app de escritorio se empaqueta en Windows: el instalador NSIS y el icono y la
+# version del .exe salen de herramientas de Windows, que en Linux necesitarian Wine.
+# El instalador sale como artefacto, listo para instalar sin permisos de administrador.
+on:
+  push:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/escritorio.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  escritorio:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      # la logica de avisos y de biblioteca no depende de Electron: si falla, no se empaqueta
+      - name: Tests
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee ../escritorio.log
+
+      - name: Empaquetar
+        run: |
+          set -o pipefail
+          npx electron-builder --win --publish never 2>&1 | tee -a ../escritorio.log
+
+      - name: Publicar log si falla
+        if: failure()
+        working-directory: .
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/publicar-log.sh escritorio.log escritorio
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-escritorio
+          path: desktop/dist/*-instalador.exe
+          retention-days: 30

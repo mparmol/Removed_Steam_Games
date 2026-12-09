@@ -1,0 +1,48 @@
+{
+  "name": "juegos-retirados-escritorio",
+  "productName": "Juegos retirados",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aviso en el escritorio de juegos que se retiran de Steam o se regalan",
+  "author": "mparmol",
+  "type": "module",
+  "main": "src/main/principal.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/logica.test.js",
+    "icono": "node scripts/generar-icono.js",
+    "empaquetar": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.mparmol.removedsteamgames.desktop",
+    "productName": "Juegos retirados",
+    "artifactName": "juegos-retirados-${version}-instalador.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "recursos"
+    },
+    "files": [
+      "src/**/*",
+      "recursos/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "recursos/icono.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Juegos retirados",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

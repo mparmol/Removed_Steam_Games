@@ -4,8 +4,8 @@ Get a notification when a Steam game is **about to be pulled**, when it **has ju
 or when something becomes **free to keep**.
 
 No server: detection runs on GitHub Actions, the feed is served by GitHub Pages, and notifications go
-through Firebase Cloud Messaging. The Android app just reads a public JSON file — no accounts, no login,
-no personal data anywhere.
+through Firebase Cloud Messaging. The Android and Windows apps just read a public JSON file. Signing in to
+Steam is optional: it only marks the games you already own, and the session never leaves the device.
 
 ## The point: advance warning
 
@@ -65,7 +65,7 @@ drop to minutes.
 
 ```bash
 npm ci
-npm test                      # 12 tests, no network
+npm test                      # 32 tests, no network
 npm run test:integracion      # 8 tests against Steam
 
 node src/cli.js watch --dry-run    # full cycle, writes nothing
@@ -82,22 +82,38 @@ Commands: `watch`, `sweep --shard N --of M`, `bootstrap --shard N --of M`, `fusi
 2. Settings → Pages → serve from the `data` branch, root folder.
 3. Secret `FCM_SERVICE_ACCOUNT` with the Firebase service account JSON. Until it exists everything works
    except sending notifications, which skips itself.
-4. The APK is an artifact of the **Compilar APK** workflow.
+4. The APK is an artifact of the **Compilar APK** workflow; the Windows installer, of **Compilar app de
+   escritorio**. The installer is per-user and unsigned, so SmartScreen asks for confirmation the first time.
 
 ## Layout
 
 ```
 src/steam/      pics, store (GetItems), promos
 src/sources/    curator, remgc, delisted, anuncios
-src/core/       estado, eventos, feed, ciclo
+src/core/       estado, eventos, feed, ciclo, enriquecer
 src/notificar.js  FCM delivery by topic
 android/        Kotlin + Compose app
+desktop/        Electron app for Windows: polls the feed, shows toasts, same rules as Android
 spike/          throwaway scripts from the feasibility research
 ```
 
 State (~200k apps) lives as a release asset rather than in the repo: committing it every 15 minutes would
 add megabytes of history daily. The feed goes to the orphan `data` branch, rewritten as a single commit on
 every publish.
+
+## Feed enrichment
+
+Each event carries two extras the apps use but detection does not need:
+
+- `imagen`: the store header URL. New apps only have it under a hashed path, so it comes from
+  `GetItems` with `include_assets` (200 per request), not from the old `steam/apps/{id}/header.jpg`.
+  `null` means Steam has no image (most removed apps); the apps draw a placeholder.
+- `limitado`: whether the store page shows *Profile Features Limited*. No API exposes it, so it is read
+  from the page itself, only for games that can still be bought, newest first.
+
+A missing key means "not looked at yet"; `null` means "looked, nothing there" and is not retried. Both are
+filled on a budget of a few requests per pass, so a large backlog completes over several runs instead of
+eating into the detection rate limit.
 
 ## Notification design
 
