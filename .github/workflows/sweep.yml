@@ -113,3 +113,19 @@ jobs:
         run: |
           cat notificar.log publicar.log 2>/dev/null > fallo.log || true
           bash scripts/publicar-log.sh fallo.log ${{ github.workflow }}
+
+  # Un barrido suelto se cuela entre dos vigilancias: la que corria le cede el turno y
+  # no encadena (ver vigilar.sh), asi que la siguiente la tiene que lanzar el barrido,
+  # salga bien o mal. Cuando lo invoca Vigilancia (encadenado) ya encadena ella.
+  seguir_vigilando:
+    needs: [shards, fusionar]
+    if: ${{ !cancelled() && !inputs.encadenado }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lanzar la siguiente Vigilancia
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/encadenar.sh lanzar

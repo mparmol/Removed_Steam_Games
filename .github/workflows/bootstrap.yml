@@ -114,3 +114,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node src/cli.js estado --remoto
+
+  # Igual que el barrido: la Vigilancia que corria le cedio el turno y no encadeno.
+  seguir_vigilando:
+    needs: [enumerar, shards, fusionar]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lanzar la siguiente Vigilancia
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/encadenar.sh lanzar

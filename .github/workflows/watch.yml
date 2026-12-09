@@ -14,6 +14,11 @@ name: Vigilancia
 # la ventana al arrancar. Ahora cada ejecucion dura 5,5 h, y los minutos evitan el :00:
 # segun la documentacion de GitHub es el momento de mas carga, en el que los eventos
 # de `schedule` se retrasan y, si la carga es alta, se descartan.
+#
+# Tampoco basto: del 2 al 9 de diciembre la cobertura volvio a caer al 51%, con
+# huecos de hasta 7 h en los que el cron no disparo. Ahora cada ejecucion lanza la
+# siguiente al acabar (ver scripts/encadenar.sh) y el cron queda solo para arrancar
+# la cadena si se rompe.
 on:
   schedule:
     - cron: '7,22,37,52 * * * *'
@@ -21,6 +26,8 @@ on:
 
 permissions:
   contents: write
+  # encadenar: lanzar la siguiente ejecucion y ver quien espera turno en el grupo
+  actions: write
 
 # Grupo COMPARTIDO con barrido y bootstrap: los tres escriben el mismo asset de
 # estado, y si se solapan el ultimo en subir pisa el trabajo del otro sin dar error.
@@ -83,6 +90,17 @@ jobs:
           cat vigilar.log notificar.log publicar.log 2>/dev/null > fallo.log || true
           bash scripts/publicar-log.sh fallo.log ${{ github.workflow }}
 
+      # La siguiente Vigilancia, sin esperar al cron. Tambien tras un fallo: lo que
+      # frena un bucle de ejecuciones rotas es MIN_MINUTOS, no el resultado. No tras una
+      # cancelacion (si la paro alguien, que se pare) ni si se cedio el turno a un
+      # barrido: entonces la lanza el barrido al acabar.
+      - name: Encadenar la siguiente Vigilancia
+        if: ${{ !cancelled() && steps.ciclo.outputs.cedido != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INICIO: ${{ steps.ciclo.outputs.inicio }}
+          MIN_MINUTOS: '60'
+        run: bash scripts/encadenar.sh lanzar
 
   # Si PICS perdio la ventana, el barrido es la unica forma de saber que nos hemos
   # perdido: Steam devuelve listas vacias sin avisar, no da error.
@@ -92,6 +110,9 @@ jobs:
     uses: ./.github/workflows/sweep.yml
     with:
       encadenado: true
+    # el reutilizable no puede pedir mas permisos de los que le da el padre, y su job
+    # `seguir_vigilando` pide actions (aunque aqui no corre, se valida igual)
     permissions:
       contents: write
+      actions: write
     secrets: inherit

@@ -16,7 +16,14 @@
 # a las 03:18 UTC, vio doce minutos hasta el corte, hizo UNA pasada y termino. Despues
 # el cron no volvio a disparar en 3 h 22 min y nos quedamos ciegos, que es justo lo
 # que las pasadas venian a evitar. Retrasar unas horas un barrido diario es inofensivo;
-# perder tres horas de vigilancia no. El barrido espera su turno en la cola.
+# perder tres horas de vigilancia no.
+#
+# Desde diciembre las ejecuciones se encadenan (ver encadenar.sh), y eso cambia el
+# reparto: siempre hay una Vigilancia corriendo, y la que encadena desplazaria al
+# barrido que esperase en el grupo. Por eso aqui SI se cede el turno, pero no por la
+# hora sino porque un barrido o un bootstrap esta de verdad esperando: se acaba tras
+# la pasada en curso, no se encadena, y es el barrido el que lanza la siguiente
+# Vigilancia al terminar. Ningun hueco salvo lo que dure el barrido, que tambien vigila.
 set -euo pipefail
 
 DURACION_MIN="${DURACION_MIN:-330}"
@@ -56,6 +63,16 @@ export -f pasada_unica
 
 ahora=$(date -u +%s)
 fin=$(( ahora + DURACION_MIN * 60 ))
+# para que el paso de encadenar sepa cuanto duro (freno contra bucles de fallos rapidos)
+[ -n "${GITHUB_OUTPUT:-}" ] && echo "inicio=${ahora}" >> "$GITHUB_OUTPUT"
+
+# ¿Espera turno un barrido o un bootstrap? Fuera de Actions (sin token) nunca.
+turno_pedido() {
+  [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] &&
+    bash scripts/encadenar.sh esperando sweep.yml bootstrap.yml
+}
+COMPROBAR_CADA_S="${COMPROBAR_CADA_S:-120}"
+cedido=0
 
 # La marca la deja `cli.js` cuando PICS pierde la ventana. Se borra al empezar para
 # no arrastrar la de la ejecucion anterior.
@@ -93,6 +110,13 @@ while :; do
     echo "::warning::pasada ${pasada} ${motivo}"
   fi
 
+  if turno_pedido; then
+    cedido=1
+    echo ""
+    echo "== un barrido espera turno: se le cede tras ${pasada} pasadas (${ok} bien, ${fallos} con fallo) =="
+    break
+  fi
+
   # ¿cabe otra pasada entera antes del corte?
   siguiente=$(( inicio + INTERVALO_MIN * 60 ))
   if [ "$siguiente" -ge "$fin" ]; then
@@ -104,9 +128,29 @@ while :; do
   espera=$(( siguiente - $(date -u +%s) ))
   if [ "$espera" -gt 0 ]; then
     echo "esperando ${espera}s hasta la siguiente pasada"
-    sleep "$espera"
+  fi
+  # A trozos, mirando entre medias si alguien espera turno: un barrido pendiente
+  # puede desplazarlo cualquier Vigilancia que dispare el cron, cuanto antes entre mejor.
+  while [ "$(date -u +%s)" -lt "$siguiente" ]; do
+    trozo=$(( siguiente - $(date -u +%s) ))
+    [ "$trozo" -le 0 ] && break
+    [ "$trozo" -gt "$COMPROBAR_CADA_S" ] && trozo=$COMPROBAR_CADA_S
+    sleep "$trozo"
+    if turno_pedido; then
+      cedido=1
+      break
+    fi
+  done
+  if [ "$cedido" -eq 1 ]; then
+    echo ""
+    echo "== un barrido espera turno: se le cede tras ${pasada} pasadas (${ok} bien, ${fallos} con fallo) =="
+    break
   fi
 done
+
+if [ "$cedido" -eq 1 ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "cedido=true" >> "$GITHUB_OUTPUT"
+fi
 
 # Si CUALQUIER pasada perdio la ventana de PICS hay que barrer, aunque las siguientes
 # fueran bien: lo que se perdio en ese hueco no vuelve a aparecer por PICS.
