@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('rsg', {
   estado: () => ipcRenderer.invoke('estado'),
   actualizar: () => ipcRenderer.invoke('actualizar'),
   cambiarAjuste: (grupo, id, valor) => ipcRenderer.invoke('ajuste', { grupo, id, valor }),
+  guardarFiltro: (filtro) => ipcRenderer.invoke('filtro', filtro),
   marcar: (appid, tengo) => ipcRenderer.invoke('marcar', { appid, tengo }),
   iniciarSesion: () => ipcRenderer.invoke('steam:login'),
   cerrarSesion: () => ipcRenderer.invoke('steam:salir'),

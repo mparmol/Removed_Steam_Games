@@ -1,7 +1,7 @@
 // De la lista cruda del feed a las secciones que se pintan.
 
-import { ESTADOS, CONTENIDOS, infoEstado, nombreDe } from './catalogo.js';
-import { visible, estadoDe } from './reglas.js';
+import { ESTADOS, CONTENIDOS, YA_PASO, infoEstado, nombreDe, normalizarFiltro } from './catalogo.js';
+import { visible, estadoDe, VIDA_PROMO_SIN_FECHA } from './reglas.js';
 import { esDeHoy } from './fechas.js';
 
 /** Minusculas y sin tildes: buscar "pokemon" tiene que encontrar "Pokémon". */
@@ -16,36 +16,60 @@ export function coincide(ev, consulta) {
   return normalizar(nombreDe(ev)).includes(q);
 }
 
-export const filtroVacio = () => ({ estado: null, contenido: null, ocultarPoseidos: false, soloHoy: false, busqueda: '' });
+export const filtroVacio = () => ({ ...normalizarFiltro(null), busqueda: '' });
 
-export const hayFiltro = (f) => Boolean(f.estado || f.contenido || f.ocultarPoseidos || f.soloHoy);
+export const hayFiltro = (f) => Boolean(f.estado || f.contenido || f.ocultarPoseidos || f.soloHoy || f.ocultarLimitados);
+
+const cuando = (ev) => Date.parse(ev.detectado) || 0;
 
 /**
- * Orden dentro de una seccion: deseados; luego los que tienen plazo, del mas cercano
- * al mas lejano; luego el resto, del mas reciente al mas antiguo.
+ * Un juego, una tarjeta. El feed es un registro de avisos y un mismo juego puede tener
+ * varios: RemGC y el curador anuncian la misma retirada con dias de diferencia (21
+ * juegos el 9 de diciembre; Climbros, cuatro), o se anuncia y despues se retira de
+ * verdad y salia a la vez en "Lo van a retirar" y en "Ya no se vende".
  *
- * "Cercano" es distancia a ahora, no fecha ascendente: en "Ya pasó" todos los plazos
- * estan en el pasado y lo util arriba es lo que acaba de terminar, no lo de octubre.
+ * Manda el aviso mas reciente, que es el estado actual. De los anteriores solo se
+ * aprovecha lo que le falte y siga valiendo: un plazo del mismo tipo aun por llegar
+ * y el enlace al anuncio. Mismo criterio que `unificar` en Android.
  */
-export function ordenar(eventos, deseados, ahora) {
-  const clave = (ev) => {
-    const t = ev.vence ? Date.parse(ev.vence) : NaN;
-    return {
-      deseado: deseados.has(ev.appid) ? 0 : 1,
-      plazo: Number.isFinite(t) ? 0 : 1,
-      distancia: Number.isFinite(t) ? Math.abs(t - ahora) : 0,
-      detectado: Date.parse(ev.detectado) || 0,
-    };
-  };
-  const claves = new Map(eventos.map((ev) => [ev, clave(ev)]));
-  return [...eventos].sort((a, b) => {
-    const ka = claves.get(a);
-    const kb = claves.get(b);
-    return ka.deseado - kb.deseado
-      || ka.plazo - kb.plazo
-      || ka.distancia - kb.distancia
-      || kb.detectado - ka.detectado;
+export function unificar(eventos, ahora) {
+  const grupos = new Map();
+  for (const ev of eventos) {
+    if (!grupos.has(ev.appid)) grupos.set(ev.appid, []);
+    grupos.get(ev.appid).push(ev);
+  }
+  return [...grupos.values()].map((grupo) => {
+    if (grupo.length === 1) return grupo[0];
+    const recientes = [...grupo].sort((a, b) => cuando(b) - cuando(a));
+    const ultimo = recientes[0];
+    const plazo = ultimo.vence ?? grupo
+      .filter((ev) => ev.tipo === ultimo.tipo && ev.vence && Date.parse(ev.vence) > ahora)
+      .map((ev) => ev.vence)
+      .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+    const anuncio = ultimo.enlaces?.anuncio ?? recientes.find((ev) => ev.enlaces?.anuncio)?.enlaces.anuncio;
+    return { ...ultimo, vence: plazo, enlaces: { ...ultimo.enlaces, ...(anuncio ? { anuncio } : {}) } };
   });
+}
+
+/**
+ * Orden dentro de una seccion: del aviso mas reciente al mas antiguo, que es lo que se
+ * espera al abrir la app tras una notificacion. Hubo un orden "deseados, luego plazo,
+ * luego reciente" y dejaba arriba deseados de agosto; el deseo y el plazo ya se ven en
+ * las insignias de cada tarjeta.
+ *
+ * En "Ya pasó" lo reciente es lo que acaba de terminar: el plazo, o para una promocion
+ * sin fecha, cuando se dio por terminada.
+ */
+export function ordenar(eventos, estado) {
+  const momento = (ev) => {
+    if (estado !== YA_PASO) return cuando(ev);
+    const vence = ev.vence ? Date.parse(ev.vence) : NaN;
+    return Number.isFinite(vence) ? vence : cuando(ev) + VIDA_PROMO_SIN_FECHA;
+  };
+  return eventos
+    .map((ev) => [momento(ev), ev])
+    .sort((a, b) => b[0] - a[0])
+    .map(([, ev]) => ev);
 }
 
 /**
@@ -60,13 +84,15 @@ export function ordenar(eventos, deseados, ahora) {
  *          deseados:Set<number>, filtro:object, ahora:number}} ctx
  */
 export function vista(eventos, { eventos: evActivos, contenidos, poseidos, deseados, filtro, ahora }) {
-  const base = eventos.filter((ev) => visible(ev, evActivos, contenidos));
+  // unificar antes de `visible`: si el estado actual de un juego esta oculto, se oculta
+  const base = unificar(eventos, ahora).filter((ev) => visible(ev, evActivos, contenidos));
 
   const pasa = (ev, { sinEstado = false, sinContenido = false } = {}) =>
     (sinEstado || !filtro.estado || estadoDe(ev, ahora) === filtro.estado)
     && (sinContenido || !filtro.contenido || ev.app_type === filtro.contenido)
     && (!filtro.ocultarPoseidos || !poseidos.has(ev.appid))
     && (!filtro.soloHoy || esDeHoy(ev.detectado, ahora))
+    && (!filtro.ocultarLimitados || ev.limitado !== true)
     && coincide(ev, filtro.busqueda);
 
   const recuentoEstados = new Map();
@@ -98,7 +124,7 @@ export function vista(eventos, { eventos: evActivos, contenidos, poseidos, desea
 
   const secciones = orden
     .filter((id) => grupos.has(id))
-    .map((id) => ({ ...infoEstado(id), eventos: ordenar(grupos.get(id), deseados, ahora) }));
+    .map((id) => ({ ...infoEstado(id), eventos: ordenar(grupos.get(id), id) }));
 
   const desconocidosEnRecuento = [...recuentoEstados.keys()].filter((id) => !conocidos.includes(id)).sort();
   const opcionesEstado = [...conocidos.slice(0, -1), ...desconocidosEnRecuento, conocidos.at(-1)]

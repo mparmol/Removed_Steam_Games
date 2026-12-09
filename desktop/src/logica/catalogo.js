@@ -69,6 +69,23 @@ export function ajustesPorDefecto() {
     contenidos: Object.fromEntries(CONTENIDOS.map((c) => [c.id, c.pordefecto])),
     // lo que ya tienes deja de ser urgente: por defecto no interrumpe
     avisarPoseidos: false,
+    filtro: normalizarFiltro(null),
+  };
+}
+
+/**
+ * La parte del filtro de la lista que se guarda entre sesiones. La busqueda no: es de
+ * un momento. Lo que no tenga la forma esperada vuelve a su valor por defecto.
+ */
+export function normalizarFiltro(guardado) {
+  const f = guardado ?? {};
+  return {
+    estado: typeof f.estado === 'string' && f.estado ? f.estado : null,
+    contenido: typeof f.contenido === 'string' && f.contenido ? f.contenido : null,
+    ocultarPoseidos: f.ocultarPoseidos === true,
+    soloHoy: f.soloHoy === true,
+    // juegos con "Profile Features Limited": sus logros no cuentan para el perfil
+    ocultarLimitados: f.ocultarLimitados === true,
   };
 }
 
@@ -83,6 +100,7 @@ export function normalizarAjustes(guardados) {
   for (const e of EVENTOS) if (typeof g.eventos?.[e.id] === 'boolean') base.eventos[e.id] = g.eventos[e.id];
   for (const c of CONTENIDOS) if (typeof g.contenidos?.[c.id] === 'boolean') base.contenidos[c.id] = g.contenidos[c.id];
   if (typeof g.avisarPoseidos === 'boolean') base.avisarPoseidos = g.avisarPoseidos;
+  base.filtro = normalizarFiltro(g.filtro);
   return base;
 }
 

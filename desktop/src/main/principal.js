@@ -28,7 +28,7 @@ import { prepararSesionSteam, haySesion, pedirUserdata, abrirLogin, cerrarSesion
 import { crearAvisador } from './toasts.js';
 import { origenFeed, analizarFeed, motivoLegible } from '../logica/feed.js';
 import {
-  normalizarAjustes, eventosActivos, contenidosActivos, esImagenPermitida, EVENTOS, CONTENIDOS, imagenDe,
+  normalizarAjustes, normalizarFiltro, eventosActivos, contenidosActivos, esImagenPermitida, EVENTOS, CONTENIDOS, imagenDe,
 } from '../logica/catalogo.js';
 import { elegirAvisos, tituloDe, cuerpoDe } from '../logica/avisos.js';
 import { visible, esUrgente, caducado } from '../logica/reglas.js';
@@ -523,6 +523,12 @@ function iniciar() {
       else throw new Error(`ajuste desconocido: ${grupo}/${id}`);
       guardar();
       emitir();
+    });
+
+    // Sin emitir: la ventana ya tiene el filtro, y repintarla por guardarlo no aporta nada.
+    manejar('filtro', (filtro) => {
+      estado.ajustes.filtro = normalizarFiltro(filtro);
+      guardar();
     });
 
     manejar('marcar', ({ appid, tengo }) => {

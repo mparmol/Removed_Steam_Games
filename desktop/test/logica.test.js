@@ -8,11 +8,11 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  ajustesPorDefecto, normalizarAjustes, eventosActivos, contenidosActivos, imagenDe, esImagenPermitida, ESTADOS,
+  ajustesPorDefecto, normalizarAjustes, eventosActivos, contenidosActivos, imagenDe, esImagenPermitida, ESTADOS, normalizarFiltro,
 } from '../src/logica/catalogo.js';
 import { visible, debeNotificar, esUrgente, caducado, estadoDe, etiquetaEstado } from '../src/logica/reglas.js';
 import { elegirAvisos, toastXml, cuerpoDe, MAX_INDIVIDUALES } from '../src/logica/avisos.js';
-import { vista, ordenar, filtroVacio, normalizar } from '../src/logica/lista.js';
+import { vista, ordenar, unificar, filtroVacio, hayFiltro, normalizar } from '../src/logica/lista.js';
 import { fechaRelativa, cuentaAtras, esDeHoy, duracion, valoracion, miles } from '../src/logica/fechas.js';
 import {
   bibliotecaVacia, poseidos, marcar, aplicarSincronizacion, interpretarUserdata, sinSesion, conError, agenteLimpio,
@@ -403,14 +403,59 @@ describe('secciones', () => {
     assert.deepEqual(plegadas, ['Ya no se vende', 'Retirado', 'Bloqueado en España', 'Ya pasó']);
   });
 
-  test('dentro de una seccion: deseados, luego por plazo mas cercano, luego mas recientes', () => {
-    const lejano = ev({ vence: new Date(AHORA + 30 * D).toISOString() });
-    const cercano = ev({ vence: new Date(AHORA + 2 * D).toISOString() });
+  test('dentro de una seccion: del aviso mas reciente al mas antiguo, tenga plazo o no', () => {
+    const conPlazo = ev({ detectado: new Date(AHORA - 3 * D).toISOString(), vence: new Date(AHORA + 2 * D).toISOString() });
     const reciente = ev({ detectado: new Date(AHORA - H).toISOString() });
     const antiguo = ev({ detectado: new Date(AHORA - 5 * D).toISOString() });
     const deseadoViejo = ev({ appid: 9, detectado: new Date(AHORA - 9 * D).toISOString() });
-    const orden = ordenar([antiguo, lejano, reciente, deseadoViejo, cercano], new Set([9]), AHORA);
-    assert.deepEqual(orden.map((e) => e.id), [deseadoViejo.id, cercano.id, lejano.id, reciente.id, antiguo.id]);
+    const orden = ordenar([antiguo, conPlazo, deseadoViejo, reciente], 'retirada_anunciada');
+    assert.deepEqual(orden.map((e) => e.id), [reciente.id, conPlazo.id, antiguo.id, deseadoViejo.id]);
+  });
+
+  test('ocultar «Funciones limitadas» quita solo los marcados como limitados', () => {
+    const limitado = ev({ limitado: true });
+    const normal = ev({ limitado: false });
+    const sinMirar = ev({});
+    const filtro = { ...filtroVacio(), ocultarLimitados: true };
+    const v = vista([limitado, normal, sinMirar], contexto({ filtro }));
+    assert.deepEqual(v.secciones[0].eventos.map((e) => e.id).sort(), [normal.id, sinMirar.id].sort());
+    assert.equal(hayFiltro(filtro), true);
+  });
+
+  test('el filtro guardado se normaliza y no arrastra la busqueda', () => {
+    assert.deepEqual(normalizarFiltro(null), { estado: null, contenido: null, ocultarPoseidos: false, soloHoy: false, ocultarLimitados: false });
+    const raro = normalizarFiltro({ estado: 'retirado', contenido: 7, ocultarLimitados: 'si', soloHoy: true, busqueda: 'zelda' });
+    assert.deepEqual(raro, { estado: 'retirado', contenido: null, ocultarPoseidos: false, soloHoy: true, ocultarLimitados: false });
+    assert.deepEqual(normalizarAjustes({ filtro: { ocultarLimitados: true } }).filtro.ocultarLimitados, true);
+    assert.deepEqual(normalizarAjustes(null).filtro, normalizarFiltro(null), 'sin nada guardado, el filtro vacio');
+  });
+
+  test('un juego con varios avisos sale una vez, con el mas reciente', () => {
+    const t = (dias) => new Date(AHORA + dias * D).toISOString();
+    const feed = [
+      // anuncio con plazo ya vencido y reanuncio posterior sin plazo
+      ev({ id: 'c1', appid: 1, detectado: t(-60), vence: t(-40) }),
+      ev({ id: 'c2', appid: 1, detectado: t(-21) }),
+      // el curador trae plazo y anuncio, RemGC lo repite despues sin ellos
+      ev({ id: 'p1', appid: 2, detectado: t(-4), vence: t(76), enlaces: { steam: 's', anuncio: 'https://anuncio' } }),
+      ev({ id: 'p2', appid: 2, detectado: t(-2) }),
+      // anunciado y despues retirado: ya no es "lo van a retirar"
+      ev({ id: 'r1', appid: 3, detectado: t(-8) }),
+      ev({ id: 'r2', appid: 3, tipo: 'no_comprable', detectado: t(-1) }),
+    ];
+    const u = new Map(unificar(feed, AHORA).map((e) => [e.appid, e]));
+    assert.equal(u.size, 3);
+    assert.equal(u.get(1).id, 'c2');
+    assert.equal(u.get(1).vence, null);
+    assert.equal(u.get(2).id, 'p2');
+    assert.equal(u.get(2).vence, t(76));
+    assert.equal(u.get(2).enlaces.anuncio, 'https://anuncio');
+    assert.equal(u.get(2).enlaces.steam, 'https://store.steampowered.com/app/1/');
+
+    const v = vista(feed, contexto());
+    const seccion = (id) => v.secciones.find((s) => s.id === id)?.eventos.map((e) => e.id) ?? [];
+    assert.deepEqual(seccion('retirada_anunciada'), ['p2', 'c2']);
+    assert.deepEqual(seccion('no_comprable'), ['r2']);
   });
 
   test('en "Ya pasó" arriba lo que acaba de terminar', () => {

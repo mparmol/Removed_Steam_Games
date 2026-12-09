@@ -28,7 +28,7 @@ class ListaTest {
         assertEquals(Tipos.NO_COMPRABLE, ev("d", Tipos.NO_COMPRABLE, vence = "2026-01-01T00:00:00Z").estado(ahora))
     }
 
-    @Test fun `secciones en orden y dentro deseado, luego plazo, luego reciente`() {
+    @Test fun `secciones en orden y dentro del mas reciente al mas antiguo`() {
         val lista = listOf(
             ev("viejo", Tipos.ANUNCIADA, appid = 1, detectado = "2026-12-01T00:00:00Z"),
             ev("nuevo", Tipos.ANUNCIADA, appid = 2, detectado = "2026-12-09T00:00:00Z"),
@@ -37,9 +37,45 @@ class ListaTest {
             ev("nc", Tipos.NO_COMPRABLE, appid = 5),
             ev("gratis", Tipos.GRATIS, appid = 6),
         )
-        val s = agrupar(lista, deseados = setOf(4), ahora = ahora)
+        val s = agrupar(lista, ahora = ahora)
         assertEquals(listOf(Tipos.GRATIS, Tipos.ANUNCIADA, Tipos.NO_COMPRABLE), s.map { it.estado })
-        assertEquals(listOf("deseado", "plazo", "nuevo", "viejo"), s[1].eventos.map { it.id })
+        assertEquals(listOf("nuevo", "viejo", "plazo", "deseado"), s[1].eventos.map { it.id })
+    }
+
+    @Test fun `ocultar funciones limitadas deja los null y los false`() {
+        val lista = listOf(
+            ev("limitado", Tipos.ANUNCIADA, appid = 1).copy(limitado = true),
+            ev("normal", Tipos.ANUNCIADA, appid = 2).copy(limitado = false),
+            ev("sin_mirar", Tipos.ANUNCIADA, appid = 3),
+        )
+        assertEquals(listOf("normal", "sin_mirar"), filtrar(lista, Filtro(ocultarLimitados = true), emptySet(), ahora).map { it.id })
+        assertEquals(3, filtrar(lista, Filtro(), emptySet(), ahora).size)
+        assertTrue(Filtro(ocultarLimitados = true).activo)
+    }
+
+    @Test fun `un juego con varios avisos sale una vez, con el mas reciente`() {
+        val lista = listOf(
+            // Climbros: anuncio con plazo ya vencido y reanuncio posterior sin plazo
+            ev("c1", Tipos.ANUNCIADA, appid = 1, detectado = "2026-10-10T00:00:00Z", vence = "2026-10-30T00:00:00Z"),
+            ev("c2", Tipos.ANUNCIADA, appid = 1, detectado = "2026-11-18T00:00:00Z"),
+            // anuncio del curador con plazo futuro y RemGC despues sin el: se hereda
+            ev("p1", Tipos.ANUNCIADA, appid = 2, detectado = "2026-12-05T00:00:00Z", vence = "2027-02-23T00:00:00Z")
+                .let { it.copy(enlaces = it.enlaces.copy(anuncio = "https://anuncio")) },
+            ev("p2", Tipos.ANUNCIADA, appid = 2, detectado = "2026-12-07T00:00:00Z"),
+            // anunciado y despues retirado: ya no es "lo van a retirar"
+            ev("r1", Tipos.ANUNCIADA, appid = 3, detectado = "2026-12-01T00:00:00Z"),
+            ev("r2", Tipos.NO_COMPRABLE, appid = 3, detectado = "2026-12-08T00:00:00Z"),
+            ev("solo", Tipos.GRATIS, appid = 4),
+        )
+        val u = unificar(lista, ahora).associateBy { it.appid }
+        assertEquals(4, u.size)
+        assertEquals("c2", u.getValue(1).id)
+        assertEquals(null, u.getValue(1).vence)
+        assertEquals("p2", u.getValue(2).id)
+        assertEquals("2027-02-23T00:00:00Z", u.getValue(2).vence)
+        assertEquals("https://anuncio", u.getValue(2).enlaces.anuncio)
+        assertEquals(Tipos.NO_COMPRABLE, u.getValue(3).estado(ahora))
+        assertEquals("solo", u.getValue(4).id)
     }
 
     @Test fun `filtro por texto, estado derivado, contenido y poseidos`() {

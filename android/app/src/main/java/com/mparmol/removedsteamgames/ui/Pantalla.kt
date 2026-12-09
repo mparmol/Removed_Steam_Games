@@ -139,7 +139,7 @@ fun Pantalla(abrirId: String?, alConsumirId: () -> Unit) {
                 PullToRefreshBox(isRefreshing = cargando, onRefresh = { refrescar(forzar = true) }) {
                     Listado(
                         eventos = remember(eventos, eventosActivos, contenidosActivos) {
-                            eventos.filter { Topics.visible(it, eventosActivos, contenidosActivos) }
+                            unificar(eventos).filter { Topics.visible(it, eventosActivos, contenidosActivos) }
                         },
                         poseidos = poseidos,
                         deseados = deseados,
@@ -183,9 +183,24 @@ internal fun Listado(
     var filtro by rememberSaveable(stateSaver = FiltroSaver) { mutableStateOf(Filtro()) }
     var plegadas by rememberSaveable { mutableStateOf(Tipos.PLEGADAS.toList()) }
 
+    // El filtro sobrevive a cerrar la app (la busqueda no: es de un momento). Se lee una
+    // vez y despues se guarda en cada cambio; hasta leerlo no se guarda nada, para no
+    // pisar lo guardado con el filtro vacio del arranque.
+    val ctx = LocalContext.current
+    var filtroLeido by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!filtroLeido) {
+            filtro = FiltroGuardado.leer(ctx).copy(texto = filtro.texto)
+            filtroLeido = true
+        }
+    }
+    LaunchedEffect(filtro.copy(texto = ""), filtroLeido) {
+        if (filtroLeido) FiltroGuardado.guardar(ctx, filtro)
+    }
+
     val ahora = remember(eventos) { Instant.now() }
     val visibles = remember(eventos, filtro, poseidos) { filtrar(eventos, filtro, poseidos, ahora) }
-    val secciones = remember(visibles, deseados) { agrupar(visibles, deseados, ahora) }
+    val secciones = remember(visibles) { agrupar(visibles, ahora) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { avisos() }
@@ -229,8 +244,8 @@ internal fun Listado(
 }
 
 private val FiltroSaver = androidx.compose.runtime.saveable.listSaver<Filtro, Any?>(
-    save = { listOf(it.texto, it.estado, it.contenido, it.ocultarPoseidos, it.soloHoy) },
-    restore = { Filtro(it[0] as String, it[1] as String?, it[2] as String?, it[3] as Boolean, it[4] as Boolean) },
+    save = { listOf(it.texto, it.estado, it.contenido, it.ocultarPoseidos, it.soloHoy, it.ocultarLimitados) },
+    restore = { Filtro(it[0] as String, it[1] as String?, it[2] as String?, it[3] as Boolean, it[4] as Boolean, it[5] as Boolean) },
 )
 
 /** Busqueda y UN boton de filtro. Lo que se deja casi siempre en "Todo" no ocupa sitio. */
@@ -275,6 +290,7 @@ private fun BarraFiltro(eventos: List<Evento>, poseidos: Set<Int>, f: Filtro, ah
                 f.contenido?.let { Tipos.etiquetaContenido(it) },
                 "Sin los que tengo".takeIf { f.ocultarPoseidos },
                 "Solo hoy".takeIf { f.soloHoy },
+                "Sin funciones limitadas".takeIf { f.ocultarLimitados },
             )
             InputChip(
                 selected = true,
@@ -323,6 +339,9 @@ private fun MenuFiltro(
             Opcion("Ocultar los que tengo", null, f.ocultarPoseidos, null) { alCambiar(f.copy(ocultarPoseidos = !f.ocultarPoseidos)) }
         }
         Opcion("Solo lo de hoy", null, f.soloHoy, null) { alCambiar(f.copy(soloHoy = !f.soloHoy)) }
+        Opcion("Ocultar «Funciones limitadas»", null, f.ocultarLimitados, null) {
+            alCambiar(f.copy(ocultarLimitados = !f.ocultarLimitados))
+        }
     }
 }
 

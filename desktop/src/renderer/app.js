@@ -2,7 +2,7 @@
 // porque los nombres y extractos vienen de un feed y no hay que interpretarlos.
 
 import {
-  ESTADOS, EVENTOS, CONTENIDOS, infoEstado, etiquetaContenido, imagenDe, nombreDe, nombreFuente,
+  ESTADOS, EVENTOS, CONTENIDOS, infoEstado, etiquetaContenido, imagenDe, nombreDe, nombreFuente, normalizarFiltro,
   eventosActivos, contenidosActivos,
 } from '../logica/catalogo.js';
 import { estadoDe, etiquetaEstado, colorEstado, caducado } from '../logica/reglas.js';
@@ -207,7 +207,17 @@ function vacio() {
       : h('button', { class: 'boton principal', onclick: abrirAjustes }, 'Abrir ajustes'));
 }
 
+/** Guarda el filtro si ha cambiado desde lo ultimo guardado (la busqueda no cuenta). */
+function guardarFiltroSiCambio() {
+  if (!app.filtroGuardado) return; // hasta leer el guardado no se pisa nada
+  const actual = JSON.stringify(normalizarFiltro(app.filtro));
+  if (actual === app.filtroGuardado) return;
+  app.filtroGuardado = actual;
+  puente.guardarFiltro(JSON.parse(actual)).catch(() => {});
+}
+
 function pintarLista() {
+  guardarFiltroSiCambio();
   const ctx = contexto();
   const v = vista(app.eventos, {
     eventos: ctx.eventosActivos,
@@ -264,7 +274,8 @@ function pintarPanelFiltro() {
       v.opcionesContenido.map((o) => opcion(etiquetaContenidoPlural(o.id), o.n, f.contenido === o.id, () => elegirContenido(o.id)))),
     h('div', { class: 'casillas-filtro' },
       casilla('Ocultar los que tengo', f.ocultarPoseidos, (v2) => { f.ocultarPoseidos = v2; pintarLista(); }),
-      casilla('Solo lo de hoy', f.soloHoy, (v2) => { f.soloHoy = v2; pintarLista(); })));
+      casilla('Solo lo de hoy', f.soloHoy, (v2) => { f.soloHoy = v2; pintarLista(); }),
+      casilla('Ocultar «Funciones limitadas»', f.ocultarLimitados, (v2) => { f.ocultarLimitados = v2; pintarLista(); })));
 }
 
 function elegirEstado(id) {
@@ -295,7 +306,7 @@ function borrarFiltros() {
 function pintarResumenFiltro() {
   const f = app.filtro;
   const caja = $('resumen-filtro');
-  const n = [f.estado, f.contenido, f.ocultarPoseidos, f.soloHoy].filter(Boolean).length;
+  const n = [f.estado, f.contenido, f.ocultarPoseidos, f.soloHoy, f.ocultarLimitados].filter(Boolean).length;
   const contador = $('filtros-activos');
   contador.hidden = n === 0;
   contador.textContent = String(n);
@@ -313,6 +324,7 @@ function pintarResumenFiltro() {
     f.contenido && chip(`Contenido: ${etiquetaContenidoPlural(f.contenido)}`, () => elegirContenido(null)),
     f.ocultarPoseidos && chip('Sin los que tengo', () => { f.ocultarPoseidos = false; pintarLista(); }),
     f.soloHoy && chip('Solo lo de hoy', () => { f.soloHoy = false; pintarLista(); }),
+    f.ocultarLimitados && chip('Sin funciones limitadas', () => { f.ocultarLimitados = false; pintarLista(); }),
     h('span', { class: 'dato-sesion' }, `${app.vista?.total ?? 0} ${app.vista?.total === 1 ? 'resultado' : 'resultados'}`),
     hayFiltro(f) && h('button', { class: 'enlace-borrar', onclick: borrarFiltros }, 'Borrar filtros'),
   ].filter(Boolean));
@@ -615,6 +627,14 @@ function pintarTodo() {
 function aplicar(datos) {
   const previos = app.datos;
   app.datos = { ...previos, ...datos };
+  // El filtro guardado se recupera UNA vez, al arrancar: despues manda lo que se toque
+  // en la ventana, y los avisos de cambios de otros ajustes no deben pisarlo.
+  if (!app.filtroGuardado && datos.ajustes) {
+    const guardado = normalizarFiltro(datos.ajustes.filtro);
+    app.filtro = { ...app.filtro, ...guardado };
+    app.filtroGuardado = JSON.stringify(guardado);
+    if (guardado.estado) app.plegadas.set(guardado.estado, false);
+  }
   if (datos.eventos) {
     app.eventos = datos.eventos;
     app.porId = new Map(datos.eventos.map((e) => [e.id, e]));
