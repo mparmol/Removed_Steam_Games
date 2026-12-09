@@ -722,5 +722,6 @@ export async function ejecutarCiclo(estado, { registrar = console.log } = {}) {
   estado.cursor.ultimo_ciclo = new Date().toISOString();
   estado.cursor.ventana_perdida = cambios.ventanaPerdida;
 
-  return { eventos: deduplicar(eventos), resumen };
+  // el limitador sale para que lo que se haga despues comparta el mismo cupo de Steam
+  return { eventos: deduplicar(eventos), resumen, limitador };
 }

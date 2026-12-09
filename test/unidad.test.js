@@ -11,6 +11,7 @@ import { escribirApp, leerApp } from '../src/core/estado.js';
 import { clasificar, notaSteamDb, interpretarItem } from '../src/steam/store.js';
 import { ritmoDeCambios, anotarRitmo, RITMO_POR_DEFECTO } from '../src/steam/pics.js';
 import { publicar } from '../src/core/feed.js';
+import { urlCabecera, leerLimitado, enriquecer } from '../src/core/enriquecer.js';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -395,4 +396,31 @@ test('interpretarItem: la ventana de gracia se marca de verdad en el dato', () =
 
   // Steam responde sin appid a lo ya borrado
   assert.equal(interpretarItem({ id: 0, visible: false }), null)
+})
+
+test('enriquecer: la cabecera sale de assets, con el hash de las fichas nuevas', () => {
+  // caso real: 5120940 guarda sus imagenes bajo un hash y la ruta de siempre da 404
+  assert.equal(
+    urlCabecera({ assets: { asset_url_format: 'steam/apps/5120940/6a51d4/${FILENAME}?t=1', header: 'header.jpg' } }),
+    'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/5120940/6a51d4/header.jpg?t=1',
+  )
+  // de un juego retirado GetItems ya no devuelve assets
+  assert.equal(urlCabecera({ success: 15, visible: false }), null)
+})
+
+test('enriquecer: Profile Features Limited solo se afirma si hay lista de caracteristicas', () => {
+  const ficha = (extra) => `<div class="game_area_features_list_ctn">${extra}</div>`
+  assert.equal(leerLimitado(ficha('<div class="game_area_details_specs_ctn learning_about">')), true)
+  assert.equal(leerLimitado(ficha('<div class="label">Single-player</div>')), false)
+  // ficha retirada: Steam redirige a la portada y no se puede saber
+  assert.equal(leerLimitado('<html>portada</html>'), null)
+})
+
+test('enriquecer: no vuelve a mirar lo ya mirado, aunque saliera null', async () => {
+  const eventos = [
+    { appid: 1, tipo: 'no_comprable', detectado: '2026-12-01', imagen: null },
+    { appid: 2, tipo: 'retirada_anunciada', detectado: '2026-12-01', imagen: 'x', limitado: null },
+  ]
+  const n = await enriquecer(eventos, new Limitador(100), { registrar: () => {} })
+  assert.equal(n, 0, 'sin nada pendiente no debe hacer ninguna peticion')
 })

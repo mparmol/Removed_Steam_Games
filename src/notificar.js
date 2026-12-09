@@ -158,6 +158,8 @@ async function principal() {
         steamdb: ev.enlaces.steamdb ?? '',
         allkeyshop: ev.enlaces.allkeyshop ?? '',
         anuncio: ev.enlaces.anuncio ?? '',
+        // la app la pinta en la notificacion; vacia si el backend aun no la tiene
+        imagen: ev.imagen ?? '',
       },
       // el sufijo de generacion tiene que coincidir con Canales.GEN de la app:
       // Android no deja reconfigurar un canal existente, asi que se estrenan ids

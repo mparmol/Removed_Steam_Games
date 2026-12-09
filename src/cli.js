@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { cargarEstado, guardarEstado, contarVisibles, escribirApp, leerApp, RUTA_ESTADO } from './core/estado.js';
 import { ejecutarCiclo, dejaDeVerse, dejaDeVenderse } from './core/ciclo.js';
 import { publicar } from './core/feed.js';
+import { enriquecer } from './core/enriquecer.js';
 import { crearEvento, deduplicar, esUrgente } from './core/eventos.js';
 import { consultarMuchos, confirmarRetirada, enumerarCatalogo, clasificar } from './steam/store.js';
 import { Limitador } from './lib/http.js';
@@ -84,7 +85,7 @@ async function watch() {
   const enFrio = estado.cursor.changenumber == null;
   console.log(`  estado: ${Object.keys(estado.apps).length} apps conocidas (${contarVisibles(estado)} visibles)${enFrio ? '  [ARRANQUE EN FRIO: sin notificaciones]' : ''}`);
 
-  const { eventos, resumen } = await ejecutarCiclo(estado);
+  const { eventos, resumen, limitador } = await ejecutarCiclo(estado);
 
   console.log(`\n== ${eventos.length} eventos ==`);
   for (const ev of eventos) {
@@ -104,7 +105,7 @@ async function watch() {
   if (resumen.pics?.ventanaPerdida) await writeFile('.ventana-perdida', new Date().toISOString());
 
   const confirmados = eventos.filter((e) => e.confianza === 'confirmado');
-  const pub = await publicar(confirmados);
+  const pub = await publicar(confirmados, undefined, { enriquecer: (lista) => enriquecer(lista, limitador) });
   if (enFrio) await marcarComoNotificados(confirmados);
   await dejarEstado(estado);
   console.log(`\nfeed: ${pub.nuevos} nuevos, ${pub.ignorados} ya conocidos${enFrio ? ' (marcados como ya notificados)' : ''}`);

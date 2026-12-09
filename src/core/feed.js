@@ -48,8 +48,11 @@ export async function appidsYaAvisados(dir = DIR_FEED) {
 /**
  * Anade eventos al feed: `latest.json` (ventana corta que lee la app), el archivo
  * mensual NDJSON y el manifiesto.
+ *
+ * `enriquecer`, si se pasa, rellena datos de presentacion sobre la ventana entera
+ * antes de escribirla (ver core/enriquecer.js) y devuelve cuantos eventos cambio.
  */
-export async function publicar(eventos, dir = DIR_FEED) {
+export async function publicar(eventos, dir = DIR_FEED, { enriquecer = null } = {}) {
   await mkdir(dir, { recursive: true });
 
   const rutaLatest = join(dir, 'latest.json');
@@ -84,7 +87,13 @@ export async function publicar(eventos, dir = DIR_FEED) {
   const resto = todos.filter((e) => !esAviso(e)).slice(0, MAX_LATEST - avisos.length);
   const latest = [...avisos, ...resto].sort((a, b) => b.detectado.localeCompare(a.detectado));
 
-  const cambia = latest.length !== previos.length || latest.some((e, i) => e.id !== previos[i]?.id);
+  // Un fallo aqui no puede tumbar la publicacion: es solo presentacion.
+  let enriquecidos = 0;
+  if (enriquecer) {
+    try { enriquecidos = await enriquecer(latest); } catch (e) { console.log(`  enriquecer fallo: ${e.message}`); }
+  }
+
+  const cambia = enriquecidos > 0 || latest.length !== previos.length || latest.some((e, i) => e.id !== previos[i]?.id);
   if (cambia) await writeFile(rutaLatest, JSON.stringify(latest, null, 0));
 
   if (nuevos.length > 0) {
