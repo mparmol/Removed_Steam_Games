@@ -27,7 +27,7 @@ class MensajeriaService : FirebaseMessagingService() {
         // Cinturon y tirantes por si una suscripcion queda desfasada. Usa la MISMA
         // regla que la lista, asi que los preavisos pasan siempre: filtrarlos por tipo
         // de contenido dejaba mudos los "van a retirarlo" de DLC y software.
-        if (!Topics.debeNotificar(this, tipo, datos["app_type"])) {
+        if (!Topics.debeNotificar(this, tipo, datos["app_type"], datos["appid"]?.toIntOrNull())) {
             android.util.Log.i("Mensajeria", "silenciado: $tipo / ${datos["app_type"]}")
             return
         }
@@ -62,6 +62,21 @@ class MensajeriaService : FirebaseMessagingService() {
             )
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
 
+        // La cabecera del juego reconoce el aviso de un vistazo, sin leer el nombre.
+        // Este callback ya corre en un hilo de fondo y tiene unos 10 s: con 5 s de tope
+        // la notificacion sale igual, sin imagen, si el CDN tarda.
+        datos["imagen"]?.takeIf { it.startsWith("http") }?.let { url ->
+            descargarImagen(url)?.let { bmp ->
+                n.setLargeIcon(bmp)
+                    .setStyle(
+                        NotificationCompat.BigPictureStyle()
+                            .bigPicture(bmp)
+                            .bigLargeIcon(null as android.graphics.Bitmap?)
+                            .setSummaryText(cuerpo),
+                    )
+            }
+        }
+
         // Steam primero; en una retirada lo util de verdad es Allkeyshop, porque
         // Steam ya no te lo vende.
         datos["steam"]?.takeIf { it.isNotBlank() }?.let {
@@ -74,6 +89,19 @@ class MensajeriaService : FirebaseMessagingService() {
         val id = (datos["id"] ?: tipo).hashCode()
         runCatching { NotificationManagerCompat.from(this).notify(id, n.build()) }
     }
+
+    private fun descargarImagen(url: String): android.graphics.Bitmap? = runCatching {
+        val con = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 3000
+            readTimeout = 5000
+        }
+        try {
+            if (con.responseCode != 200) null
+            else con.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+        } finally {
+            con.disconnect()
+        }
+    }.getOrNull()
 
     private fun enlace(url: String, codigo: Int): PendingIntent = PendingIntent.getActivity(
         this, codigo,

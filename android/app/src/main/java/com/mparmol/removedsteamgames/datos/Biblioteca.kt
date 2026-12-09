@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -35,10 +36,62 @@ object Biblioteca {
     private val MARCADOS = stringSetPreferencesKey("appids_marcados")
     private val DESMARCADOS = stringSetPreferencesKey("appids_desmarcados")
 
-    data class Config(val clave: String, val steamId: String, val sincronizado: String?)
+    /** Cuando se vio que la sesion de Steam ya no vale. Null mientras funcione. */
+    private val CADUCADA = stringPreferencesKey("sesion_caducada")
+
+    /**
+     * Pasado esto la lista de "la tienes" se considera vieja y se vuelve a pedir sola.
+     * Antes SOLO se sincronizaba al pulsar el boton: un juego comprado despues seguia
+     * saliendo como "no la tienes" hasta que uno se acordaba de ir a Ajustes.
+     */
+    const val EDAD_MAXIMA_MIN = 30L
+
+    data class Config(
+        val clave: String,
+        val steamId: String,
+        val sincronizado: String?,
+        val caducada: String? = null,
+    )
 
     fun config(ctx: Context): Flow<Config> = ctx.ajustes.data.map {
-        Config(it[CLAVE].orEmpty(), it[STEAMID].orEmpty(), it[SINCRONIZADO])
+        Config(it[CLAVE].orEmpty(), it[STEAMID].orEmpty(), it[SINCRONIZADO], it[CADUCADA])
+    }
+
+    private fun cookiesDeSteam(): String = runCatching {
+        android.webkit.CookieManager.getInstance().getCookie("https://store.steampowered.com").orEmpty()
+    }.getOrDefault("")
+
+    fun haySesion(): Boolean = cookiesDeSteam().contains("steamLoginSecure")
+
+    /**
+     * Sincroniza si hace falta: con sesion si la hay, si no con la API si hay clave.
+     * Devuelve el mensaje del intento, o null si no tocaba o no hay forma de hacerlo.
+     */
+    suspend fun sincronizarSiToca(ctx: Context, forzar: Boolean = false): String? {
+        val c = config(ctx).first()
+        val ultima = c.sincronizado?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+        val vieja = ultima == null ||
+            java.time.Duration.between(ultima, java.time.Instant.now()).toMinutes() >= EDAD_MAXIMA_MIN
+        if (!forzar && !vieja) return null
+        return when {
+            haySesion() -> sincronizarConSesion(ctx)
+            c.clave.isNotBlank() && c.steamId.isNotBlank() -> sincronizar(ctx, c.clave, c.steamId)
+            else -> null
+        }
+    }
+
+    /**
+     * Guarda una lista nueva de la API. Lo que aparece como poseido por PRIMERA vez se
+     * quita de las desmarcas a mano: si no, haber desmarcado un juego que aun no
+     * tenias lo ocultaba para siempre, aunque lo compraras despues.
+     */
+    private fun guardarPoseidos(p: androidx.datastore.preferences.core.MutablePreferences, nuevos: Set<String>) {
+        val antes = p[POSEIDOS].orEmpty()
+        val estrenados = nuevos - antes
+        if (antes.isNotEmpty() && estrenados.isNotEmpty()) {
+            p[DESMARCADOS] = p[DESMARCADOS].orEmpty() - estrenados
+        }
+        p[POSEIDOS] = nuevos
     }
 
     /** Lo que la API dice que tienes, mas tus correcciones manuales. */
@@ -93,14 +146,16 @@ object Biblioteca {
      * ignorados.
      */
     suspend fun sincronizarConSesion(ctx: Context): String = withContext(Dispatchers.IO) {
-        val cookies = android.webkit.CookieManager.getInstance()
-            .getCookie("https://store.steampowered.com").orEmpty()
+        val cookies = cookiesDeSteam()
         if (!cookies.contains("steamLoginSecure")) {
             return@withContext "No hay sesión de Steam. Pulsa «Iniciar sesión en Steam»."
         }
         try {
-            val con = (URL("https://store.steampowered.com/dynamicstore/userdata/")
+            // La tienda pide userdata con un parametro de version para saltarse las
+            // caches; sin el, la respuesta puede llegar con la biblioteca de antes.
+            val con = (URL("https://store.steampowered.com/dynamicstore/userdata/?_=${System.currentTimeMillis()}")
                 .openConnection() as HttpURLConnection).apply {
+                useCaches = false
                 connectTimeout = 15000
                 readTimeout = 30000
                 setRequestProperty("Cookie", cookies)
@@ -126,15 +181,20 @@ object Biblioteca {
             val deseados = lista("rgWishlist")
             val ignorados = lista("rgIgnoredApps")
 
+            // Con la sesion caducada Steam responde 200 con todas las listas vacias. Se
+            // conserva la lista anterior, pero se ANOTA: antes solo se devolvia un
+            // mensaje que nadie veia y la lista se quedaba congelada sin avisar.
             if (poseidos.isEmpty()) {
-                return@withContext "La sesión responde pero no devuelve juegos. Vuelve a iniciar sesión."
+                ctx.ajustes.edit { if (it[CADUCADA] == null) it[CADUCADA] = java.time.Instant.now().toString() }
+                return@withContext "Tu sesión de Steam ha caducado. Vuelve a iniciar sesión."
             }
 
             ctx.ajustes.edit {
-                it[POSEIDOS] = poseidos
+                guardarPoseidos(it, poseidos)
                 it[DESEADOS] = deseados
                 it[IGNORADOS] = ignorados
                 it[SINCRONIZADO] = java.time.Instant.now().toString()
+                it.remove(CADUCADA)
             }
             "Sincronizado con tu sesión: ${poseidos.size} juegos, ${deseados.size} deseados" +
                 if (ignorados.isNotEmpty()) ", ${ignorados.size} ignorados" else ""
@@ -191,7 +251,7 @@ object Biblioteca {
             ctx.ajustes.edit {
                 it[CLAVE] = clave.trim()
                 it[STEAMID] = steamId
-                it[POSEIDOS] = poseidos
+                guardarPoseidos(it, poseidos)
                 it[DESEADOS] = deseados
                 it[SINCRONIZADO] = java.time.Instant.now().toString()
             }

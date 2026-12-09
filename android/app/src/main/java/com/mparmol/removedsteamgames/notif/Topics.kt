@@ -70,6 +70,19 @@ object Topics {
     private fun claveEvento(id: String) = booleanPreferencesKey("topic_$id")
     private fun claveContenido(id: String) = booleanPreferencesKey("contenido_$id")
 
+    /**
+     * Avisar tambien de lo que ya tienes. Apagado por defecto: "van a retirar X" de un
+     * juego que ya esta en tu biblioteca no pide hacer nada, y cada aviso inutil
+     * entrena a ignorar los que si importan.
+     */
+    private val AVISAR_POSEIDOS = booleanPreferencesKey("avisar_poseidos")
+
+    fun avisarPoseidos(ctx: Context): Flow<Boolean> = ctx.ajustes.data.map { it[AVISAR_POSEIDOS] ?: false }
+
+    suspend fun cambiarAvisarPoseidos(ctx: Context, v: Boolean) {
+        ctx.ajustes.edit { it[AVISAR_POSEIDOS] = v }
+    }
+
     fun eventosActivos(ctx: Context): Flow<Set<String>> = ctx.ajustes.data.map { prefs ->
         EVENTOS.filter { prefs[claveEvento(it.id)] ?: it.pordefecto }.map { it.id }.toSet()
     }
@@ -92,8 +105,11 @@ object Topics {
      * Es bloqueante a proposito: `MensajeriaService` recibe el push en un callback
      * normal y decide en el acto. Ya corre en un hilo de fondo de Firebase.
      */
-    fun debeNotificar(ctx: Context, tipo: String, contenido: String?): Boolean = runCatching {
+    fun debeNotificar(ctx: Context, tipo: String, contenido: String?, appid: Int? = null): Boolean = runCatching {
         runBlocking {
+            if (appid != null && !avisarPoseidos(ctx).first() &&
+                appid in com.mparmol.removedsteamgames.datos.Biblioteca.poseidos(ctx).first()
+            ) return@runBlocking false
             when (tipo) {
                 // el volumen alto: se corta por tipo de contenido
                 "retirado", "no_comprable", "resumen" ->

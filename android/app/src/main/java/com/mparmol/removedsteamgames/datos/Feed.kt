@@ -2,7 +2,9 @@ package com.mparmol.removedsteamgames.datos
 
 import android.content.Context
 import com.mparmol.removedsteamgames.BuildConfig
+import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -20,6 +22,19 @@ object Feed {
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun cache(ctx: Context) = File(ctx.filesDir, "latest.json")
+
+    /** Cuando se bajo por ultima vez, para decir en la barra lo fresco que es. */
+    fun actualizado(ctx: Context): java.time.Instant? =
+        cache(ctx).takeIf { it.exists() }?.let { java.time.Instant.ofEpochMilli(it.lastModified()) }
+
+    private val VISTO_HASTA = androidx.datastore.preferences.core.stringPreferencesKey("visto_hasta")
+
+    /** Hasta donde llego el usuario la ultima vez: lo posterior se marca como nuevo. */
+    suspend fun vistoHasta(ctx: Context): String? = ctx.ajustes.data.first()[VISTO_HASTA]
+
+    suspend fun marcarVisto(ctx: Context) {
+        ctx.ajustes.edit { it[VISTO_HASTA] = java.time.Instant.now().toString() }
+    }
 
     /** Devuelve lo cacheado sin tocar la red. Vacio si aun no hay nada. */
     fun cacheado(ctx: Context): List<Evento> = runCatching {
